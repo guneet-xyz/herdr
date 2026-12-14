@@ -670,6 +670,7 @@ impl ClientShellState {
                     self.hits.global_launcher,
                     menu,
                     snapshot,
+                    self.config.spaces.hidden,
                     &self.config.palette,
                 )?;
                 occlusion.cover(rendered.area);

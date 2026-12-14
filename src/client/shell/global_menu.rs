@@ -3,6 +3,7 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ClientGlobalMenuAction {
     Binding(crate::input::KeybindAction),
+    ToggleSpaces,
     WhatsNew,
 }
 
@@ -21,6 +22,7 @@ pub(super) fn global_menu_item_has_badge(
 
 pub(super) fn global_menu_items(
     snapshot: &ClientShellSnapshot,
+    spaces_hidden: bool,
 ) -> Vec<(&'static str, ClientGlobalMenuAction)> {
     let mut items = vec![
         (
@@ -47,6 +49,14 @@ pub(super) fn global_menu_items(
         ));
     }
     items.push((
+        if spaces_hidden {
+            "show spaces"
+        } else {
+            "hide spaces"
+        },
+        ClientGlobalMenuAction::ToggleSpaces,
+    ));
+    items.push((
         "detach",
         ClientGlobalMenuAction::Binding(crate::input::KeybindAction::Detach),
     ));
@@ -65,10 +75,11 @@ impl ClientShellState {
     }
 
     pub(super) fn move_global_menu_selection(&mut self, delta: isize) {
+        let spaces_hidden = self.config.spaces.hidden;
         let item_count = self
             .snapshot
             .as_deref()
-            .map(global_menu_items)
+            .map(|snapshot| global_menu_items(snapshot, spaces_hidden))
             .map_or(0, |items| items.len());
         let Some(ClientShellOverlay::GlobalMenu(menu)) = self.overlay.as_mut() else {
             return;
@@ -82,8 +93,9 @@ impl ClientShellState {
         index: usize,
         outcome: &mut ClientShellInput,
     ) {
+        let spaces_hidden = self.config.spaces.hidden;
         let Some(action) = self.snapshot.as_deref().and_then(|snapshot| {
-            global_menu_items(snapshot)
+            global_menu_items(snapshot, spaces_hidden)
                 .get(index)
                 .map(|(_, action)| *action)
         }) else {
@@ -102,6 +114,9 @@ impl ClientShellState {
         match action {
             ClientGlobalMenuAction::Binding(binding) => {
                 self.record_binding(crate::input::KeybindMatch::Action(binding), outcome)
+            }
+            ClientGlobalMenuAction::ToggleSpaces => {
+                self.config.spaces.hidden = !self.config.spaces.hidden;
             }
             ClientGlobalMenuAction::WhatsNew => self.open_release_notes(),
         }

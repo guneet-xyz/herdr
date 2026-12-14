@@ -2037,4 +2037,50 @@ fn hidden_spaces_panel_gives_full_sidebar_to_agents_and_launches_new_agent_comma
                     ] if cmd == "opencode"
                 )
     ));
+
+    // Global menu toggles Spaces visibility live without editing config.toml.
+    let launcher = state.hits.global_launcher;
+    state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: launcher.x + 1,
+        row: launcher.y,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    let menu_frame = state
+        .compose(106, 30)
+        .expect("menu frame while spaces hidden");
+    let menu_text: String = menu_frame
+        .cells
+        .iter()
+        .map(|cell| cell.symbol.as_str())
+        .collect();
+    assert!(menu_text.contains("show spaces"));
+
+    let toggle_row = state.hits.global_menu_rows[3].0;
+    state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: toggle_row.x + 1,
+        row: toggle_row.y,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    assert!(!state.config.spaces.hidden);
+    state.compose(106, 30).expect("spaces shown frame");
+    assert!(!state.hits.workspaces.is_empty());
+
+    let launcher = state.hits.global_launcher;
+    state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: launcher.x + 1,
+        row: launcher.y,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    let menu_frame = state
+        .compose(106, 30)
+        .expect("menu frame while spaces visible");
+    let menu_text: String = menu_frame
+        .cells
+        .iter()
+        .map(|cell| cell.symbol.as_str())
+        .collect();
+    assert!(menu_text.contains("hide spaces"));
 }
