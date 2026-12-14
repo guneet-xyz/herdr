@@ -676,6 +676,195 @@ impl ClientShellState {
         }
     }
 
+    fn can_reorder_agents_in_grouped_mode(&self) -> bool {
+        !self.sidebar_collapsed
+            && self.config.mouse_capture
+            && self.config.agent_panel_sort == crate::config::AgentPanelSortConfig::Spaces
+            && self
+                .snapshot
+                .as_deref()
+                .is_some_and(|snapshot| snapshot.agent_view_label.is_none())
+    }
+
+    fn agent_is_draggable(&self, pane_id: &str) -> bool {
+        if !self.can_reorder_agents_in_grouped_mode() {
+            return false;
+        }
+        let Some(snapshot) = self.snapshot.as_deref() else {
+            return false;
+        };
+        let Some(agent) = snapshot
+            .agents
+            .iter()
+            .find(|agent| agent.pane_id == pane_id)
+        else {
+            return false;
+        };
+        let top_level_workspace = snapshot
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.workspace_id == agent.workspace_id)
+            .is_some_and(|workspace| {
+                !workspace
+                    .worktree
+                    .as_ref()
+                    .is_some_and(|worktree| worktree.is_linked_worktree)
+            });
+        let multi_tab_workspace = snapshot
+            .tabs
+            .iter()
+            .filter(|tab| tab.workspace_id == agent.workspace_id)
+            .count()
+            > 1;
+        top_level_workspace || multi_tab_workspace
+    }
+
+    fn agent_drop_target_at(
+        &self,
+        source_pane_id: &str,
+        point: (u16, u16),
+    ) -> Option<(Option<String>, u16)> {
+        if self.hits.agent_body.height == 0
+            || point.1 < self.hits.agent_body.y.saturating_sub(1)
+            || point.1 > self.hits.agent_body.bottom()
+            || self
+                .hits
+                .endpoint_agents
+                .iter()
+                .any(|(rect, endpoint_id, _)| {
+                    endpoint_id != &self.active_endpoint_id && super::contains(*rect, point)
+                })
+        {
+            return None;
+        }
+        let snapshot = self.snapshot.as_deref()?;
+        let visible: Vec<(Rect, String)> = if !self.hits.endpoint_agents.is_empty() {
+            self.hits
+                .endpoint_agents
+                .iter()
+                .filter(|(_, endpoint_id, _)| endpoint_id == &self.active_endpoint_id)
+                .map(|(rect, _, pane_id)| (*rect, pane_id.clone()))
+                .collect()
+        } else {
+            self.hits.agents.clone()
+        };
+        if visible.is_empty() {
+            return None;
+        }
+
+        let mut slots = Vec::with_capacity(visible.len() + 1);
+        for (index, (rect, pane_id)) in visible.iter().enumerate() {
+            let row = if index == 0 || self.config.agents.row_gap > 0 {
+                rect.y.saturating_sub(1)
+            } else {
+                rect.y
+            };
+            if pane_id == source_pane_id
+                || self
+                    .agent_move_method(source_pane_id, Some(pane_id))
+                    .is_some()
+            {
+                slots.push((Some(pane_id.clone()), row));
+            }
+        }
+        if let Some((last_rect, last_pane_id)) = visible.last() {
+            let ordered = super::agent_sidebar::ordered_agent_pane_ids(
+                snapshot,
+                crate::config::AgentPanelSortConfig::Spaces,
+            );
+            let next_pane_id = ordered
+                .iter()
+                .position(|pane_id| pane_id == last_pane_id)
+                .and_then(|position| ordered.get(position + 1).cloned());
+            let row = last_rect
+                .bottom()
+                .min(self.hits.agent_body.bottom().saturating_sub(1));
+            if next_pane_id.as_deref() == Some(source_pane_id)
+                || self
+                    .agent_move_method(source_pane_id, next_pane_id.as_deref())
+                    .is_some()
+            {
+                slots.push((next_pane_id, row));
+            }
+        }
+        slots
+            .into_iter()
+            .enumerate()
+            .min_by_key(|(index, (_, row))| (point.1.abs_diff(*row), *index))
+            .map(|(_, target)| target)
+    }
+
+    pub(super) fn agent_move_method(
+        &self,
+        source_pane_id: &str,
+        before_pane_id: Option<&str>,
+    ) -> Option<crate::api::schema::Method> {
+        let snapshot = self.snapshot.as_deref()?;
+        if before_pane_id == Some(source_pane_id) {
+            return None;
+        }
+        let source_agent = snapshot
+            .agents
+            .iter()
+            .find(|agent| agent.pane_id == source_pane_id)?;
+        if let Some(target_pane_id) = before_pane_id {
+            let target_agent = snapshot
+                .agents
+                .iter()
+                .find(|agent| agent.pane_id == target_pane_id)?;
+            if target_agent.workspace_id == source_agent.workspace_id {
+                if target_agent.tab_id == source_agent.tab_id {
+                    return None;
+                }
+                let ws_tabs = snapshot
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.workspace_id == source_agent.workspace_id)
+                    .collect::<Vec<_>>();
+                let source_idx = ws_tabs
+                    .iter()
+                    .position(|tab| tab.tab_id == source_agent.tab_id)?;
+                let target_idx = ws_tabs
+                    .iter()
+                    .position(|tab| tab.tab_id == target_agent.tab_id)?;
+                if target_idx == source_idx || target_idx == source_idx + 1 {
+                    return None;
+                }
+                return Some(crate::api::schema::Method::TabMove(
+                    crate::api::schema::TabMoveParams {
+                        tab_id: source_agent.tab_id.clone(),
+                        insert_index: target_idx,
+                    },
+                ));
+            }
+            return self.workspace_move_method(
+                &source_agent.workspace_id,
+                Some(&target_agent.workspace_id),
+            );
+        }
+
+        if let Some(method) = self.workspace_move_method(&source_agent.workspace_id, None) {
+            return Some(method);
+        }
+        let ws_tabs = snapshot
+            .tabs
+            .iter()
+            .filter(|tab| tab.workspace_id == source_agent.workspace_id)
+            .collect::<Vec<_>>();
+        let source_idx = ws_tabs
+            .iter()
+            .position(|tab| tab.tab_id == source_agent.tab_id)?;
+        if source_idx + 1 < ws_tabs.len() {
+            return Some(crate::api::schema::Method::TabMove(
+                crate::api::schema::TabMoveParams {
+                    tab_id: source_agent.tab_id.clone(),
+                    insert_index: ws_tabs.len(),
+                },
+            ));
+        }
+        None
+    }
+
     /// Routes mouse input through overlays, shell controls, and pane interactions.
     ///
     /// Hit-test order determines which overlapping control receives the event;
@@ -1215,6 +1404,18 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
+                Some(ClientChromeDrag::Agent { source_pane_id, .. }) => {
+                    let source_pane_id = source_pane_id.clone();
+                    let target = self.agent_drop_target_at(&source_pane_id, point);
+                    if let Some(ClientChromeDrag::Agent {
+                        target: current, ..
+                    }) = self.chrome_drag.as_mut()
+                    {
+                        *current = target;
+                    }
+                    outcome.repaint = true;
+                    return;
+                }
                 None => {}
             }
             if let Some(press) = self.workspace_press.as_ref() {
@@ -1254,11 +1455,31 @@ impl ClientShellState {
                 }
                 return;
             }
+            if let Some(press) = self.agent_press.as_ref() {
+                let delta = mouse
+                    .column
+                    .abs_diff(press.start_column)
+                    .max(mouse.row.abs_diff(press.start_row));
+                if delta >= 1 {
+                    let source_pane_id = press.pane_id.clone();
+                    if self.agent_is_draggable(&source_pane_id) {
+                        if let Some(target) = self.agent_drop_target_at(&source_pane_id, point) {
+                            self.chrome_drag = Some(ClientChromeDrag::Agent {
+                                source_pane_id,
+                                target: Some(target),
+                            });
+                            outcome.repaint = true;
+                        }
+                    }
+                }
+                return;
+            }
         }
         if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
             if let Some(drag) = self.chrome_drag.take() {
                 self.workspace_press = None;
                 self.tab_press = None;
+                self.agent_press = None;
                 match drag {
                     ClientChromeDrag::Tab {
                         tab_id,
@@ -1302,6 +1523,18 @@ impl ClientShellState {
                                 &source_workspace_id,
                                 before_workspace_id.as_deref(),
                             ) {
+                                self.push_endpoint_method(method, outcome);
+                            }
+                        }
+                        outcome.repaint = true;
+                    }
+                    ClientChromeDrag::Agent { source_pane_id, .. } => {
+                        if let Some((before_pane_id, _)) =
+                            self.agent_drop_target_at(&source_pane_id, point)
+                        {
+                            if let Some(method) =
+                                self.agent_move_method(&source_pane_id, before_pane_id.as_deref())
+                            {
                                 self.push_endpoint_method(method, outcome);
                             }
                         }
@@ -1377,6 +1610,15 @@ impl ClientShellState {
                 self.push_endpoint_method(
                     crate::api::schema::Method::TabFocus(crate::api::schema::TabTarget {
                         tab_id: press.tab_id,
+                    }),
+                    outcome,
+                );
+                return;
+            }
+            if let Some(press) = self.agent_press.take() {
+                self.push_endpoint_method(
+                    crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget {
+                        pane_id: press.pane_id,
                     }),
                     outcome,
                 );
@@ -1854,6 +2096,33 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
+                let endpoint_agent = self
+                    .hits
+                    .endpoint_agents
+                    .iter()
+                    .find(|(rect, _, _)| super::contains(*rect, point))
+                    .map(|(_, endpoint_id, pane_id)| (endpoint_id.clone(), pane_id.clone()));
+                if let Some((endpoint_id, pane_id)) = endpoint_agent {
+                    self.open_agent_context_menu(endpoint_id, pane_id, mouse.column, mouse.row);
+                    outcome.repaint = true;
+                    return;
+                }
+                let agent_pane_id = self
+                    .hits
+                    .agents
+                    .iter()
+                    .find(|(rect, _)| super::contains(*rect, point))
+                    .map(|(_, pane_id)| pane_id.clone());
+                if let Some(pane_id) = agent_pane_id {
+                    self.open_agent_context_menu(
+                        self.active_endpoint_id.clone(),
+                        pane_id,
+                        mouse.column,
+                        mouse.row,
+                    );
+                    outcome.repaint = true;
+                    return;
+                }
                 let pane_id = self
                     .hits
                     .panes
@@ -1939,6 +2208,7 @@ impl ClientShellState {
                 let previous_pane_click = self.last_pane_click.take();
                 self.workspace_press = None;
                 self.tab_press = None;
+                self.agent_press = None;
                 self.chrome_drag = None;
                 // The toggle is painted over the agent scrollbar's last cell.
                 if super::contains(self.hits.sidebar_toggle, point) {
@@ -2151,12 +2421,20 @@ impl ClientShellState {
                     .find(|(rect, _)| super::contains(*rect, point))
                     .map(|(_, pane_id)| pane_id.clone());
                 if let Some(pane_id) = agent_pane_id {
-                    self.push_endpoint_method(
-                        crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget {
+                    if self.can_reorder_agents_in_grouped_mode() {
+                        self.agent_press = Some(ClientAgentPress {
                             pane_id,
-                        }),
-                        outcome,
-                    );
+                            start_column: mouse.column,
+                            start_row: mouse.row,
+                        });
+                    } else {
+                        self.push_endpoint_method(
+                            crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget {
+                                pane_id,
+                            }),
+                            outcome,
+                        );
+                    }
                     return;
                 }
                 let scrollbar_hit = self

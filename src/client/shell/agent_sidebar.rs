@@ -55,6 +55,8 @@ pub(super) fn render_agent_panel(
     snapshot: &ClientShellSnapshot,
     config: &ClientShellConfig,
     agent_scroll: &mut usize,
+    dragged_pane_id: Option<&str>,
+    drop_indicator_row: Option<u16>,
     hits: &mut ShellHitMap,
 ) {
     if !render_agent_panel_header(
@@ -78,11 +80,13 @@ pub(super) fn render_agent_panel(
             .map(|_| " no matching agents"),
         config,
         agent_scroll,
+        drop_indicator_row,
         hits,
         |row| row.rows.len(),
         |buffer, rect, row, hits| {
             hits.agents.push((rect, row.pane_id.clone()));
-            render_agent_row(buffer, rect, row, config);
+            let dragged = dragged_pane_id == Some(row.pane_id.as_str());
+            render_agent_row(buffer, rect, row, dragged, config);
         },
     );
 }
@@ -158,6 +162,7 @@ pub(super) fn render_agent_list<T>(
     empty_message: Option<&str>,
     config: &ClientShellConfig,
     agent_scroll: &mut usize,
+    drop_indicator_row: Option<u16>,
     hits: &mut ShellHitMap,
     row_lines: impl Fn(&T) -> usize,
     mut render_row: impl FnMut(&mut Buffer, Rect, &T, &mut ShellHitMap),
@@ -231,6 +236,19 @@ pub(super) fn render_agent_list<T>(
         let track = Rect::new(body.right().saturating_sub(1), body.y, 1, body.height);
         hits.agent_scrollbar = track;
         super::scroll::render_list_scrollbar(buffer, track, metrics, &config.palette);
+    }
+
+    if let Some(row) =
+        drop_indicator_row.filter(|row| *row >= area.y.saturating_add(2) && *row < area.bottom())
+    {
+        put_text(
+            buffer,
+            body.x,
+            row,
+            content_width,
+            &"─".repeat(content_width as usize),
+            Style::default().fg(config.palette.accent),
+        );
     }
 }
 
@@ -322,10 +340,13 @@ pub(super) fn render_agent_row(
     buffer: &mut Buffer,
     rect: Rect,
     row: &AgentRow,
+    dragged: bool,
     config: &ClientShellConfig,
 ) {
     let palette = &config.palette;
-    let row_style = if row.focused {
+    let row_style = if dragged {
+        Style::default().bg(palette.surface1)
+    } else if row.focused {
         Style::default().bg(palette.active_row_bg)
     } else {
         Style::default()

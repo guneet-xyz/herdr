@@ -186,6 +186,12 @@ pub(super) struct ClientTabPress {
     pub(super) start_row: u16,
 }
 
+pub(super) struct ClientAgentPress {
+    pub(super) pane_id: String,
+    pub(super) start_column: u16,
+    pub(super) start_row: u16,
+}
+
 pub(super) enum ClientChromeDrag {
     SidebarWidth,
     SidebarSection,
@@ -214,6 +220,10 @@ pub(super) enum ClientChromeDrag {
     },
     Workspace {
         source_workspace_id: String,
+        target: Option<(Option<String>, u16)>,
+    },
+    Agent {
+        source_pane_id: String,
         target: Option<(Option<String>, u16)>,
     },
     PaneSplit {
@@ -525,6 +535,10 @@ pub(super) enum ClientContextMenuAction {
     Zoom,
     ToggleRightClickPassthrough,
     ClosePane,
+    MoveAgentToTop,
+    MoveAgentUp,
+    MoveAgentDown,
+    FocusAgent,
 }
 
 #[derive(Debug)]
@@ -547,6 +561,12 @@ pub(super) enum ClientContextMenuTarget {
         source_pane_id: Option<String>,
         has_manual_label: bool,
         right_click_passthrough: bool,
+    },
+    Agent {
+        endpoint_id: ClientEndpointId,
+        pane_id: String,
+        can_move_up: bool,
+        can_move_down: bool,
     },
 }
 
@@ -880,6 +900,7 @@ pub(crate) struct ClientShellState {
     pub(super) chrome_drag: Option<ClientChromeDrag>,
     pub(super) workspace_press: Option<ClientWorkspacePress>,
     pub(super) tab_press: Option<ClientTabPress>,
+    pub(super) agent_press: Option<ClientAgentPress>,
     pub(super) collapsed_groups: HashSet<String>,
     pub(super) remote_collapsed_groups: HashMap<ClientEndpointId, HashSet<String>>,
     pub(super) workspace_scroll: usize,
@@ -1054,6 +1075,7 @@ impl ClientShellState {
             chrome_drag: None,
             workspace_press: None,
             tab_press: None,
+            agent_press: None,
             collapsed_groups: preferences.collapsed_groups.into_iter().collect(),
             remote_collapsed_groups,
             workspace_scroll: 0,
@@ -1245,6 +1267,7 @@ impl ClientShellState {
         self.chrome_drag = None;
         self.workspace_press = None;
         self.tab_press = None;
+        self.agent_press = None;
         self.workspace_scroll = 0;
         self.agent_scroll = 0;
         self.tab_scroll = 0;

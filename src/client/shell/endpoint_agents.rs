@@ -50,6 +50,8 @@ pub(super) fn render_expanded(
     active_endpoint_id: &ClientEndpointId,
     config: &ClientShellConfig,
     agent_scroll: &mut usize,
+    dragged_pane_id: Option<&str>,
+    drop_indicator_row: Option<u16>,
     hits: &mut ShellHitMap,
 ) {
     if !super::agent_sidebar::render_agent_panel_header(
@@ -69,10 +71,13 @@ pub(super) fn render_expanded(
         agent_view_label.map(|_| " no matching agents"),
         config,
         agent_scroll,
+        drop_indicator_row,
         hits,
         |row| row.agent.rows.len(),
         |buffer, rect, row, hits| {
-            super::agent_sidebar::render_agent_row(buffer, rect, &row.agent, config);
+            let dragged = &row.endpoint_id == active_endpoint_id
+                && dragged_pane_id == Some(row.agent.pane_id.as_str());
+            super::agent_sidebar::render_agent_row(buffer, rect, &row.agent, dragged, config);
             if row.stale {
                 buffer.set_style(
                     rect,

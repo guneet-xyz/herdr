@@ -1682,3 +1682,183 @@ fn semantic_notifications_use_client_policy_and_stable_navigation_targets() {
     assert!(state.visible_notification.is_none());
     assert_eq!(state.pending_notifications.len(), 1);
 }
+
+#[test]
+fn grouped_agent_drag_and_context_menu_reorder_workspaces_and_tabs_two_way() {
+    let mut projected = snapshot();
+    let mut ws2 = projected.workspaces[0].clone();
+    ws2.workspace_id = "ws_2".into();
+    ws2.active_tab_id = "tab_2".into();
+    ws2.number = 2;
+    ws2.label = "two".into();
+    ws2.focused = false;
+    let mut ws3 = ws2.clone();
+    ws3.workspace_id = "ws_3".into();
+    ws3.active_tab_id = "tab_3".into();
+    ws3.number = 3;
+    ws3.label = "three".into();
+    projected.workspaces.push(ws2);
+    projected.workspaces.push(ws3);
+
+    let mut tab1b = projected.tabs[0].clone();
+    tab1b.tab_id = "tab_1b".into();
+    tab1b.number = 2;
+    tab1b.label = "extra".into();
+    tab1b.focused = false;
+    let mut tab2 = tab1b.clone();
+    tab2.tab_id = "tab_2".into();
+    tab2.workspace_id = "ws_2".into();
+    tab2.number = 1;
+    let mut tab3 = tab2.clone();
+    tab3.tab_id = "tab_3".into();
+    tab3.workspace_id = "ws_3".into();
+    projected.tabs.extend([tab1b, tab2, tab3]);
+
+    let make_agent = |pane_id: &str, ws_id: &str, tab_id: &str, name: &str| ClientShellAgent {
+        pane_id: pane_id.into(),
+        workspace_id: ws_id.into(),
+        tab_id: tab_id.into(),
+        name: Some(name.into()),
+        display_agent: None,
+        agent: Some("opencode".into()),
+        title: None,
+        terminal_title: None,
+        terminal_title_stripped: None,
+        agent_status: AgentStatus::Idle,
+        state_change_seq: 1,
+        state_labels: Vec::new(),
+        tokens: Vec::new(),
+        focused: pane_id == "pane_1",
+    };
+    projected.agents = vec![
+        make_agent("pane_1", "ws_1", "tab_1", "one-a"),
+        make_agent("pane_1b", "ws_1", "tab_1b", "one-b"),
+        make_agent("pane_2", "ws_2", "tab_2", "two"),
+        make_agent("pane_3", "ws_3", "tab_3", "three"),
+    ];
+
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+    state.compose(106, 30).expect("grouped agents frame");
+    assert_eq!(state.hits.agents.len(), 4);
+
+    // Simple click without drag waits for release and focuses the pane.
+    let second_rect = state.hits.agents[2].0;
+    let down = state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: second_rect.x + 1,
+        row: second_rect.y,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    assert!(down.actions.is_empty());
+    let up = state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: second_rect.x + 1,
+        row: second_rect.y,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    assert!(matches!(
+        up.actions.as_slice(),
+        [ClientShellAction::Endpoint { request, .. }]
+            if matches!(
+                &request.method,
+                crate::api::schema::Method::PaneFocus(target) if target.pane_id == "pane_2"
+            )
+    ));
+
+    // Dragging ws_3's agent to the top emits WorkspaceMove(ws_3 -> 0) so Spaces match.
+    let first_rect = state.hits.agents[0].0;
+    let last_rect = state.hits.agents[3].0;
+    state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: last_rect.x + 1,
+        row: last_rect.y,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    let drag = state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Drag(MouseButton::Left),
+        column: first_rect.x + 1,
+        row: first_rect.y.saturating_sub(1),
+        modifiers: KeyModifiers::NONE,
+    })]);
+    assert!(drag.repaint);
+    assert!(matches!(
+        state.chrome_drag,
+        Some(ClientChromeDrag::Agent {
+            ref source_pane_id,
+            target: Some((Some(ref before), _)),
+        }) if source_pane_id == "pane_3" && before == "pane_1"
+    ));
+    let drop = state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: first_rect.x + 1,
+        row: first_rect.y.saturating_sub(1),
+        modifiers: KeyModifiers::NONE,
+    })]);
+    assert!(matches!(
+        drop.actions.as_slice(),
+        [ClientShellAction::Endpoint { request, .. }]
+            if matches!(
+                &request.method,
+                crate::api::schema::Method::WorkspaceMove(params)
+                    if params.workspace_id == "ws_3" && params.insert_index == 0
+            )
+    ));
+
+    // Dragging tab_1b before tab_1 within ws_1 emits TabMove(tab_1b -> 0).
+    let tab1b_rect = state.hits.agents[1].0;
+    state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: tab1b_rect.x + 1,
+        row: tab1b_rect.y,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Drag(MouseButton::Left),
+        column: first_rect.x + 1,
+        row: first_rect.y.saturating_sub(1),
+        modifiers: KeyModifiers::NONE,
+    })]);
+    let tab_drop =
+        state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: first_rect.x + 1,
+            row: first_rect.y.saturating_sub(1),
+            modifiers: KeyModifiers::NONE,
+        })]);
+    assert!(matches!(
+        tab_drop.actions.as_slice(),
+        [ClientShellAction::Endpoint { request, .. }]
+            if matches!(
+                &request.method,
+                crate::api::schema::Method::TabMove(params)
+                    if params.tab_id == "tab_1b" && params.insert_index == 0
+            )
+    ));
+
+    // Right-click menu on ws_2's agent exposes Move to top / Move up / Move down / Focus.
+    state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Right),
+        column: second_rect.x + 1,
+        row: second_rect.y,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    let Some(ClientShellOverlay::ContextMenu(menu)) = state.overlay.as_ref() else {
+        panic!("expected agent context menu");
+    };
+    let labels: Vec<&str> = menu.items().iter().map(|item| item.label).collect();
+    assert_eq!(labels, vec!["Move to top", "Move up", "Move down", "Focus"]);
+
+    let mut move_down = ClientShellInput::default();
+    state.activate_context_menu_item(2, &mut move_down);
+    assert!(matches!(
+        move_down.actions.as_slice(),
+        [ClientShellAction::Endpoint { request, .. }]
+            if matches!(
+                &request.method,
+                crate::api::schema::Method::WorkspaceMove(params)
+                    if params.workspace_id == "ws_2" && params.insert_index == 3
+            )
+    ));
+}

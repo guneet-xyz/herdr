@@ -561,6 +561,8 @@ pub(super) fn render_expanded(
         state.active_endpoint_id,
         config,
         state.agent_scroll,
+        state.dragged_agent_pane_id,
+        state.agent_drop_indicator_row,
         hits,
     );
     hits.sidebar_toggle = Rect::new(

@@ -79,6 +79,22 @@ impl ClientContextMenuOverlay {
                 ]);
                 items
             }
+            ClientContextMenuTarget::Agent {
+                can_move_up,
+                can_move_down,
+                ..
+            } => {
+                let mut items = Vec::new();
+                if *can_move_up {
+                    items.push(item("Move to top", Action::MoveAgentToTop));
+                    items.push(item("Move up", Action::MoveAgentUp));
+                }
+                if *can_move_down {
+                    items.push(item("Move down", Action::MoveAgentDown));
+                }
+                items.push(item("Focus", Action::FocusAgent));
+                items
+            }
         }
     }
 }
@@ -167,6 +183,82 @@ impl ClientShellState {
         }));
     }
 
+    fn agent_context_move_method(
+        &self,
+        pane_id: &str,
+        action: ClientContextMenuAction,
+    ) -> Option<crate::api::schema::Method> {
+        if self.config.agent_panel_sort != crate::config::AgentPanelSortConfig::Spaces {
+            return None;
+        }
+        let snapshot = self.snapshot.as_deref()?;
+        if snapshot.agent_view_label.is_some() {
+            return None;
+        }
+        let ordered = super::agent_sidebar::ordered_agent_pane_ids(
+            snapshot,
+            crate::config::AgentPanelSortConfig::Spaces,
+        );
+        let current = ordered.iter().position(|id| id == pane_id)?;
+        match action {
+            ClientContextMenuAction::MoveAgentToTop => ordered
+                .first()
+                .and_then(|first| self.agent_move_method(pane_id, Some(first.as_str()))),
+            ClientContextMenuAction::MoveAgentUp => ordered[..current]
+                .iter()
+                .rev()
+                .find_map(|prev| self.agent_move_method(pane_id, Some(prev.as_str()))),
+            ClientContextMenuAction::MoveAgentDown => {
+                ((current + 1)..=ordered.len()).find_map(|idx| {
+                    self.agent_move_method(pane_id, ordered.get(idx).map(String::as_str))
+                })
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn open_agent_context_menu(
+        &mut self,
+        endpoint_id: ClientEndpointId,
+        pane_id: String,
+        x: u16,
+        y: u16,
+    ) {
+        let snapshot = if endpoint_id == self.active_endpoint_id {
+            self.snapshot.as_deref()
+        } else {
+            self.endpoints
+                .iter()
+                .find(|endpoint| endpoint.endpoint_id == endpoint_id)
+                .and_then(|endpoint| endpoint.snapshot.as_deref())
+        };
+        if !snapshot
+            .is_some_and(|snapshot| snapshot.agents.iter().any(|agent| agent.pane_id == pane_id))
+        {
+            return;
+        }
+        let is_active = endpoint_id == self.active_endpoint_id;
+        let can_move_up = is_active
+            && self
+                .agent_context_move_method(&pane_id, ClientContextMenuAction::MoveAgentUp)
+                .is_some();
+        let can_move_down = is_active
+            && self
+                .agent_context_move_method(&pane_id, ClientContextMenuAction::MoveAgentDown)
+                .is_some();
+        self.overlay = Some(ClientShellOverlay::ContextMenu(ClientContextMenuOverlay {
+            target: ClientContextMenuTarget::Agent {
+                endpoint_id,
+                pane_id,
+                can_move_up,
+                can_move_down,
+            },
+            x,
+            y,
+            highlighted: 0,
+        }));
+    }
+
     pub(super) fn move_context_menu_selection(&mut self, delta: isize) {
         let Some(ClientShellOverlay::ContextMenu(menu)) = self.overlay.as_mut() else {
             return;
@@ -215,6 +307,11 @@ impl ClientShellState {
                 action,
                 outcome,
             ),
+            ClientContextMenuTarget::Agent {
+                endpoint_id,
+                pane_id,
+                ..
+            } => self.activate_agent_context_action(endpoint_id, pane_id, action, outcome),
         }
         outcome.repaint = true;
     }
@@ -448,6 +545,34 @@ impl ClientShellState {
                 outcome,
             ),
             ClientContextMenuAction::ClosePane => self.request_pane_close(pane_id, outcome),
+            _ => {}
+        }
+    }
+
+    fn activate_agent_context_action(
+        &mut self,
+        endpoint_id: ClientEndpointId,
+        pane_id: String,
+        action: ClientContextMenuAction,
+        outcome: &mut ClientShellInput,
+    ) {
+        match action {
+            ClientContextMenuAction::MoveAgentToTop
+            | ClientContextMenuAction::MoveAgentUp
+            | ClientContextMenuAction::MoveAgentDown
+                if endpoint_id == self.active_endpoint_id =>
+            {
+                if let Some(method) = self.agent_context_move_method(&pane_id, action) {
+                    self.push_endpoint_method(method, outcome);
+                }
+            }
+            ClientContextMenuAction::FocusAgent => {
+                self.focus_or_activate(
+                    endpoint_id,
+                    ClientEndpointFocusTarget::Pane(pane_id),
+                    outcome,
+                );
+            }
             _ => {}
         }
     }
