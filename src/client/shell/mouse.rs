@@ -2316,6 +2316,54 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
+                if super::contains(self.hits.new_agent, point) {
+                    if let Some(command) = self
+                        .config
+                        .agents
+                        .new_command
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|cmd| !cmd.is_empty())
+                        .map(str::to_owned)
+                    {
+                        let raw_cwd = self
+                            .config
+                            .agents
+                            .new_cwd
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|cwd| !cwd.is_empty())
+                            .unwrap_or("~");
+                        let cwd = crate::worktree::expand_tilde_absolute_path(raw_cwd)
+                            .display()
+                            .to_string();
+                        let endpoint_id = self.active_endpoint_id.clone();
+                        self.push_endpoint_method_with_kind(
+                            crate::api::schema::Method::WorkspaceCreate(
+                                crate::api::schema::WorkspaceCreateParams {
+                                    source_workspace_id: None,
+                                    cwd: Some(cwd),
+                                    focus: true,
+                                    label: None,
+                                    env: Default::default(),
+                                },
+                            ),
+                            PendingEndpointKind::NewAgentWorkspace {
+                                endpoint_id,
+                                command,
+                            },
+                            outcome,
+                        );
+                    } else {
+                        self.record_binding(
+                            crate::input::KeybindMatch::Action(
+                                crate::input::KeybindAction::NewWorkspace,
+                            ),
+                            outcome,
+                        );
+                    }
+                    return;
+                }
                 if super::contains(self.hits.new_workspace, point) {
                     self.record_binding(
                         crate::input::KeybindMatch::Action(

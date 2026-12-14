@@ -427,6 +427,10 @@ pub struct AgentsSidebarConfig {
     #[serde(default, deserialize_with = "deserialize_rows_by_agent")]
     pub rows_by_agent: BTreeMap<String, AgentSidebarRows>,
     pub row_gap: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_cwd: Option<String>,
 }
 
 impl AgentsSidebarConfig {
@@ -451,6 +455,8 @@ impl Default for AgentsSidebarConfig {
             ],
             rows_by_agent: BTreeMap::new(),
             row_gap: DEFAULT_SIDEBAR_ROW_GAP,
+            new_command: None,
+            new_cwd: None,
         }
     }
 }
@@ -461,6 +467,7 @@ pub struct SpacesSidebarConfig {
     #[serde(deserialize_with = "deserialize_sidebar_rows")]
     pub rows: SpaceSidebarRows,
     pub row_gap: u16,
+    pub hidden: bool,
 }
 
 impl Default for SpacesSidebarConfig {
@@ -471,6 +478,7 @@ impl Default for SpacesSidebarConfig {
                 vec![SpaceSidebarToken::Branch, SpaceSidebarToken::GitStatus],
             ],
             row_gap: DEFAULT_SIDEBAR_ROW_GAP,
+            hidden: false,
         }
     }
 }

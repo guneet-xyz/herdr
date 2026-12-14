@@ -56,6 +56,16 @@ pub(super) fn dispatch_client_shell_actions(
                 }
             }
             shell::ClientShellAction::ReplayMouse(events) => replay_mouse.extend(events),
+            shell::ClientShellAction::PaneInput {
+                endpoint_id,
+                pane_id,
+                events,
+            } => {
+                let _ = endpoints.send_to(
+                    &endpoint_id,
+                    &ClientMessage::ClientShellPaneInput { pane_id, events },
+                );
+            }
             shell::ClientShellAction::Keybind(action) => {
                 debug!(
                     ?action,

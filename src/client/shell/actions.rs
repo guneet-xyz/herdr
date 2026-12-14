@@ -835,6 +835,35 @@ impl ClientShellState {
             | PendingEndpointKind::IntegrationInstall) => {
                 return self.handle_settings_endpoint_result(kind, result);
             }
+            PendingEndpointKind::NewAgentWorkspace {
+                endpoint_id,
+                command,
+            } => {
+                if let Ok(crate::api::schema::ResponseResult::WorkspaceCreated {
+                    root_pane, ..
+                }) = result
+                {
+                    let mut events =
+                        vec![crate::protocol::ClientPaneInputEvent::TextCommit(command)];
+                    if let Some(enter) = crate::protocol::ClientPaneInputEvent::from_terminal_key(
+                        crate::input::TerminalKey::new(
+                            crossterm::event::KeyCode::Enter,
+                            crossterm::event::KeyModifiers::NONE,
+                        ),
+                    ) {
+                        events.push(enter);
+                    }
+                    return (
+                        true,
+                        vec![ClientShellAction::PaneInput {
+                            endpoint_id,
+                            pane_id: root_pane.pane_id,
+                            events,
+                        }],
+                    );
+                }
+                return (true, Vec::new());
+            }
             kind => {
                 let mut outcome = ClientShellInput::default();
                 let repaint = self.handle_worktree_endpoint_result(kind, result, &mut outcome);

@@ -57,22 +57,25 @@ pub(super) fn render_agent_panel(
     agent_scroll: &mut usize,
     dragged_pane_id: Option<&str>,
     drop_indicator_row: Option<u16>,
+    show_top_divider: bool,
     hits: &mut ShellHitMap,
 ) {
-    if !render_agent_panel_header(
+    let Some(header_rows) = render_agent_panel_header(
         buffer,
         area,
         snapshot.agent_view_label.as_deref(),
+        show_top_divider,
         config,
         hits,
-    ) {
+    ) else {
         return;
-    }
+    };
 
     let rows = agent_rows(snapshot, config, None);
     render_agent_list(
         buffer,
         area,
+        header_rows,
         &rows,
         snapshot
             .agent_view_label
@@ -95,27 +98,33 @@ pub(super) fn render_agent_panel_header(
     buffer: &mut Buffer,
     area: Rect,
     agent_view_label: Option<&str>,
+    show_top_divider: bool,
     config: &ClientShellConfig,
     hits: &mut ShellHitMap,
-) -> bool {
+) -> Option<u16> {
     if area.height == 0 {
-        return false;
+        return None;
     }
+    let title_y = if show_top_divider {
+        put_text(
+            buffer,
+            area.x,
+            area.y,
+            area.width,
+            &"─".repeat(area.width as usize),
+            Style::default().fg(config.palette.surface_dim),
+        );
+        if area.height < 2 {
+            return None;
+        }
+        area.y + 1
+    } else {
+        area.y
+    };
     put_text(
         buffer,
         area.x,
-        area.y,
-        area.width,
-        &"─".repeat(area.width as usize),
-        Style::default().fg(config.palette.surface_dim),
-    );
-    if area.height < 2 {
-        return false;
-    }
-    put_text(
-        buffer,
-        area.x,
-        area.y + 1,
+        title_y,
         area.width,
         " agents",
         Style::default()
@@ -129,7 +138,7 @@ pub(super) fn render_agent_panel_header(
     let sort_width = display_width(sort_label).min(area.width as usize) as u16;
     let sort_rect = Rect::new(
         area.right().saturating_sub(sort_width),
-        area.y + 1,
+        title_y,
         sort_width,
         1,
     );
@@ -152,12 +161,13 @@ pub(super) fn render_agent_panel_header(
             })
             .add_modifier(Modifier::BOLD),
     );
-    true
+    Some(if show_top_divider { 3 } else { 2 })
 }
 
 pub(super) fn render_agent_list<T>(
     buffer: &mut Buffer,
     area: Rect,
+    header_rows: u16,
     rows: &[T],
     empty_message: Option<&str>,
     config: &ClientShellConfig,
@@ -169,9 +179,9 @@ pub(super) fn render_agent_list<T>(
 ) {
     let body = Rect::new(
         area.x,
-        area.y.saturating_add(3),
+        area.y.saturating_add(header_rows),
         area.width,
-        area.height.saturating_sub(3),
+        area.height.saturating_sub(header_rows),
     );
     hits.agent_body = body;
     if body.is_empty() || rows.is_empty() {
@@ -238,9 +248,9 @@ pub(super) fn render_agent_list<T>(
         super::scroll::render_list_scrollbar(buffer, track, metrics, &config.palette);
     }
 
-    if let Some(row) =
-        drop_indicator_row.filter(|row| *row >= area.y.saturating_add(2) && *row < area.bottom())
-    {
+    if let Some(row) = drop_indicator_row.filter(|row| {
+        *row >= area.y.saturating_add(header_rows.saturating_sub(1)) && *row < area.bottom()
+    }) {
         put_text(
             buffer,
             body.x,

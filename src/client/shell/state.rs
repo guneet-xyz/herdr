@@ -104,6 +104,7 @@ pub(super) struct ShellHitMap {
     pub(super) sidebar_section_divider: Rect,
     pub(super) sidebar_toggle: Rect,
     pub(super) new_workspace: Rect,
+    pub(super) new_agent: Rect,
     pub(super) new_tab: Rect,
     pub(super) tab_scroll_left: Rect,
     pub(super) tab_scroll_right: Rect,
@@ -263,6 +264,11 @@ pub(crate) enum ClientShellAction {
         target: Option<ClientEndpointFocusTarget>,
     },
     ReplayMouse(Vec<crossterm::event::MouseEvent>),
+    PaneInput {
+        endpoint_id: ClientEndpointId,
+        pane_id: String,
+        events: Vec<crate::protocol::ClientPaneInputEvent>,
+    },
     Keybind(crate::input::KeybindAction),
 }
 
@@ -648,6 +654,10 @@ pub(super) enum PendingEndpointKind {
     ReloadConfig,
     IntegrationList,
     IntegrationInstall,
+    NewAgentWorkspace {
+        endpoint_id: ClientEndpointId,
+        command: String,
+    },
     PrepareWorktreeCreate {
         workspace_id: String,
     },

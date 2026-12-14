@@ -1914,3 +1914,127 @@ fn agent_sidebar_keeps_configured_row_height_when_optional_second_row_is_empty()
         state.config.palette.active_row_bg
     );
 }
+
+#[test]
+fn hidden_spaces_panel_gives_full_sidebar_to_agents_and_launches_new_agent_command() {
+    let mut projected = snapshot();
+    projected.agents = vec![ClientShellAgent {
+        pane_id: "pane_1".into(),
+        workspace_id: "ws_1".into(),
+        tab_id: "tab_1".into(),
+        name: None,
+        display_agent: None,
+        agent: Some("opencode".into()),
+        title: None,
+        terminal_title: None,
+        terminal_title_stripped: None,
+        agent_status: AgentStatus::Idle,
+        state_change_seq: 1,
+        state_labels: Vec::new(),
+        tokens: vec![("title".into(), "Session one".into())],
+        focused: true,
+    }];
+    let mut config = Config::default();
+    config.ui.sidebar.spaces.hidden = true;
+    config.ui.sidebar.agents.new_command = Some("opencode".into());
+    config.ui.sidebar.agents.new_cwd = Some("~".into());
+
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+    state.compose(106, 30).expect("hidden spaces sidebar frame");
+
+    assert!(state.hits.workspaces.is_empty());
+    assert!(state.hits.workspace_body.is_empty());
+    assert!(state.hits.sidebar_section_divider.is_empty());
+    assert_eq!(state.hits.agent_body.y, 2);
+    assert!(!state.hits.new_agent.is_empty());
+    assert!(!state.hits.global_launcher.is_empty());
+    assert!(!state.hits.sidebar_toggle.is_empty());
+    assert!(state.hits.global_launcher.right() <= state.hits.sidebar_toggle.x);
+
+    let new_btn = state.hits.new_agent;
+    let click = state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: new_btn.x + 1,
+        row: new_btn.y,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    let expected_home = crate::worktree::expand_tilde_absolute_path("~")
+        .display()
+        .to_string();
+    let [ClientShellAction::Endpoint {
+        boot_id, request, ..
+    }] = &click.actions[..]
+    else {
+        panic!("clicking new agent should send workspace.create");
+    };
+    assert!(matches!(
+        &request.method,
+        crate::api::schema::Method::WorkspaceCreate(params)
+            if params.cwd.as_deref() == Some(expected_home.as_str()) && params.focus
+    ));
+
+    let response = crate::api::schema::ResponseResult::WorkspaceCreated {
+        workspace: crate::api::schema::WorkspaceInfo {
+            workspace_id: "ws_new".into(),
+            number: 2,
+            label: "root".into(),
+            tokens: Default::default(),
+            worktree: None,
+            focused: true,
+            active_tab_id: "tab_new".into(),
+            tab_count: 1,
+            pane_count: 1,
+            agent_status: AgentStatus::Unknown,
+        },
+        tab: crate::api::schema::TabInfo {
+            tab_id: "tab_new".into(),
+            workspace_id: "ws_new".into(),
+            number: 1,
+            label: "1".into(),
+            focused: true,
+            pane_count: 1,
+            agent_status: AgentStatus::Unknown,
+        },
+        root_pane: crate::api::schema::PaneInfo {
+            pane_id: "pane_new".into(),
+            workspace_id: "ws_new".into(),
+            tab_id: "tab_new".into(),
+            terminal_id: "term_new".into(),
+            label: None,
+            title: None,
+            terminal_title: None,
+            terminal_title_stripped: None,
+            agent: None,
+            display_agent: None,
+            agent_status: AgentStatus::Unknown,
+            state_labels: Default::default(),
+            tokens: Default::default(),
+            agent_session: None,
+            focused: true,
+            cwd: Some(expected_home),
+            foreground_cwd: None,
+            scroll: None,
+            restore_error: None,
+            revision: 1,
+        },
+    };
+    let (repaint, actions) = state.handle_endpoint_result(boot_id, &request.id, Ok(response));
+    assert!(repaint);
+    assert!(matches!(
+        actions.as_slice(),
+        [ClientShellAction::PaneInput { pane_id, events, .. }]
+            if pane_id == "pane_new"
+                && matches!(
+                    events.as_slice(),
+                    [
+                        crate::protocol::ClientPaneInputEvent::TextCommit(cmd),
+                        crate::protocol::ClientPaneInputEvent::Key {
+                            code: crate::protocol::ClientKeyCode::Enter,
+                            ..
+                        },
+                    ] if cmd == "opencode"
+                )
+    ));
+}

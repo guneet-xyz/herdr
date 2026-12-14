@@ -56,7 +56,12 @@ pub(crate) fn render_collapsed_sidebar(
     let selection_background = workspace_selection_background(palette);
     let active_background = workspace_active_background(palette, selected_workspace_id.is_some());
     render_sidebar_background(buffer, area, palette);
-    let (workspace_area, divider_y, detail_area) = collapsed_sidebar_sections(area);
+    let (workspace_area, divider_y, detail_area) = if config.spaces.hidden {
+        let content = Rect::new(area.x, area.y, area.width.saturating_sub(1), area.height);
+        (Rect::default(), None, content)
+    } else {
+        collapsed_sidebar_sections(area)
+    };
     for (index, workspace) in snapshot
         .workspaces
         .iter()
@@ -170,15 +175,11 @@ pub(crate) fn render_collapsed_sidebar(
         );
         hits.agents.push((rect, pane_id));
     }
-    hits.sidebar_toggle = if area.is_empty() || workspace_area.width == 0 {
+    let toggle_x = area.x + area.width.saturating_sub(1) / 2;
+    hits.sidebar_toggle = if area.is_empty() || area.width <= 1 {
         Rect::default()
     } else {
-        Rect::new(
-            workspace_area.x + workspace_area.width / 2,
-            area.bottom().saturating_sub(1),
-            1,
-            1,
-        )
+        Rect::new(toggle_x, area.bottom().saturating_sub(1), 1, 1)
     };
     put_text(
         buffer,
@@ -211,6 +212,101 @@ pub(crate) fn render_sidebar(
     } else {
         Rect::new(area.right().saturating_sub(1), area.y, 1, area.height)
     };
+    let has_new_agent_command = config
+        .agents
+        .new_command
+        .as_deref()
+        .is_some_and(|cmd| !cmd.trim().is_empty());
+    if config.spaces.hidden {
+        let content = Rect::new(area.x, area.y, area.width.saturating_sub(1), area.height);
+        let footer_y = content.bottom().saturating_sub(1);
+        let detail_area = Rect::new(
+            content.x,
+            content.y,
+            content.width,
+            content.height.saturating_sub(1),
+        );
+        super::render_agent_panel(
+            buffer,
+            detail_area,
+            snapshot,
+            config,
+            state.agent_scroll,
+            state.dragged_agent_pane_id,
+            state.agent_drop_indicator_row,
+            false,
+            hits,
+        );
+        if config.mouse_capture && !content.is_empty() {
+            let new_rect = Rect::new(content.x, footer_y, 5.min(content.width), 1);
+            if has_new_agent_command {
+                hits.new_agent = new_rect;
+            } else {
+                hits.new_workspace = new_rect;
+            }
+            put_text(
+                buffer,
+                content.x,
+                footer_y,
+                content.width,
+                " new",
+                Style::default().fg(palette.overlay0),
+            );
+            let menu_area = Rect::new(content.x, footer_y, content.width.saturating_sub(2), 1);
+            let attention = super::super::global_menu::global_menu_attention(snapshot);
+            let launcher_width = if attention { 8 } else { 6 }.min(menu_area.width);
+            hits.global_launcher = Rect::new(
+                menu_area.right().saturating_sub(launcher_width),
+                footer_y,
+                launcher_width,
+                1,
+            );
+            if attention {
+                let start_x = menu_area.right().saturating_sub(6);
+                put_text(
+                    buffer,
+                    start_x,
+                    footer_y,
+                    2,
+                    "● ",
+                    Style::default()
+                        .fg(palette.accent)
+                        .add_modifier(Modifier::BOLD),
+                );
+                put_text(
+                    buffer,
+                    start_x.saturating_add(2),
+                    footer_y,
+                    4,
+                    "menu",
+                    Style::default().fg(palette.overlay0),
+                );
+            } else {
+                put_right_text(
+                    buffer,
+                    menu_area,
+                    footer_y,
+                    "menu",
+                    Style::default().fg(palette.overlay0),
+                );
+            }
+        }
+        hits.sidebar_toggle = Rect::new(
+            area.right().saturating_sub(2),
+            area.bottom().saturating_sub(1),
+            u16::from(area.width > 1),
+            u16::from(area.height > 0),
+        );
+        put_text(
+            buffer,
+            hits.sidebar_toggle.x,
+            hits.sidebar_toggle.y,
+            hits.sidebar_toggle.width,
+            "«",
+            Style::default().fg(palette.overlay0),
+        );
+        return;
+    }
     let (workspace_area, detail_area) =
         crate::ui::expanded_sidebar_sections(area, state.sidebar_section_split);
     hits.sidebar_section_divider =
@@ -430,14 +526,35 @@ pub(crate) fn render_sidebar(
         }
     }
 
+    let agent_area = if config.mouse_capture && has_new_agent_command && detail_area.height > 1 {
+        let footer_y = detail_area.bottom().saturating_sub(1);
+        hits.new_agent = Rect::new(detail_area.x, footer_y, 5.min(detail_area.width), 1);
+        put_text(
+            buffer,
+            detail_area.x,
+            footer_y,
+            detail_area.width,
+            " new",
+            Style::default().fg(palette.overlay0),
+        );
+        Rect::new(
+            detail_area.x,
+            detail_area.y,
+            detail_area.width,
+            detail_area.height.saturating_sub(1),
+        )
+    } else {
+        detail_area
+    };
     super::render_agent_panel(
         buffer,
-        detail_area,
+        agent_area,
         snapshot,
         config,
         state.agent_scroll,
         state.dragged_agent_pane_id,
         state.agent_drop_indicator_row,
+        true,
         hits,
     );
 

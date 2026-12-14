@@ -54,19 +54,21 @@ pub(super) fn render_expanded(
     drop_indicator_row: Option<u16>,
     hits: &mut ShellHitMap,
 ) {
-    if !super::agent_sidebar::render_agent_panel_header(
+    let Some(header_rows) = super::agent_sidebar::render_agent_panel_header(
         buffer,
         area,
         agent_view_label,
+        true,
         config,
         hits,
-    ) {
+    ) else {
         return;
-    }
+    };
     let rows = agent_rows(endpoints, active_endpoint_id, config);
     super::agent_sidebar::render_agent_list(
         buffer,
         area,
+        header_rows,
         &rows,
         agent_view_label.map(|_| " no matching agents"),
         config,
