@@ -1862,3 +1862,55 @@ fn grouped_agent_drag_and_context_menu_reorder_workspaces_and_tabs_two_way() {
             )
     ));
 }
+
+#[test]
+fn agent_sidebar_keeps_configured_row_height_when_optional_second_row_is_empty() {
+    let mut projected = snapshot();
+    projected.agents = vec![ClientShellAgent {
+        pane_id: "pane_1".into(),
+        workspace_id: "ws_1".into(),
+        tab_id: "tab_1".into(),
+        name: None,
+        display_agent: None,
+        agent: Some("opencode".into()),
+        title: None,
+        terminal_title: None,
+        terminal_title_stripped: None,
+        agent_status: AgentStatus::Idle,
+        state_change_seq: 1,
+        state_labels: Vec::new(),
+        tokens: vec![("title".into(), "Fixed height test".into())],
+        focused: true,
+    }];
+    let mut config = Config::default();
+    config.ui.sidebar.agents.rows_by_agent.insert(
+        "opencode".into(),
+        vec![
+            vec![
+                crate::config::AgentSidebarToken::StateIcon,
+                crate::config::AgentSidebarToken::Custom("title".into()),
+            ],
+            vec![
+                crate::config::AgentSidebarToken::Custom("subagents".into()),
+                crate::config::AgentSidebarToken::Custom("shells".into()),
+            ],
+        ],
+    );
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+    let frame = state.compose(106, 30).expect("fixed height agent frame");
+    assert_eq!(state.hits.agents.len(), 1);
+    let rect = state.hits.agents[0].0;
+    assert_eq!(rect.height, 2);
+
+    let buffer = frame.to_ratatui_buffer().expect("buffer");
+    let second_line: String = (rect.x..rect.right())
+        .map(|x| buffer.cell((x, rect.y + 1)).unwrap().symbol())
+        .collect();
+    assert!(second_line.trim().is_empty());
+    assert_eq!(
+        buffer.cell((rect.x, rect.y + 1)).unwrap().bg,
+        state.config.palette.active_row_bg
+    );
+}

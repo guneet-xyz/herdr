@@ -310,7 +310,7 @@ pub(super) fn agent_row(
         .agent
         .as_deref()
         .and_then(crate::detect::parse_agent_label);
-    let rows = crate::ui::sidebar_agent_rows(
+    let mut rows = crate::ui::sidebar_agent_rows(
         &config.agents,
         crate::ui::AgentTokenContext {
             machine,
@@ -328,6 +328,16 @@ pub(super) fn agent_row(
         },
         state_text,
     );
+    let configured_rows = config.agents.rows_for_agent(canonical_agent).len();
+    if rows.is_empty() {
+        rows.push(vec![crate::ui::ResolvedToken {
+            kind: crate::ui::ResolvedTokenKind::StateIcon,
+            style: Default::default(),
+        }]);
+    }
+    while rows.len() < configured_rows {
+        rows.push(Vec::new());
+    }
     Some(AgentRow {
         pane_id: agent.pane_id.clone(),
         status: agent.agent_status,
